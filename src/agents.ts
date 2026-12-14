@@ -90,6 +90,40 @@ export function desktopAppDataBases(
   return [env.XDG_CONFIG_HOME?.trim() || join(homeDir, '.config')];
 }
 
+export type DshHomeCandidate = {
+  path: string;
+  /** 目录形态：本地工作区 / 登录账号 / 未登录 */
+  form: 'local-workspace' | 'accounts' | 'signed-out';
+  /** 该 home 下是否有 `.desktop-host.lock`（桌面端正在用它） */
+  running: boolean;
+  mtimeMs: number;
+};
+
+/**
+ * 从候选 home 里挑一个安装目标。
+ *
+ * 排序依据（依次）：形态优先级（local-workspace > accounts > signed-out）→ 是否正在运行
+ * → 目录 mtime。
+ *
+ * 形态优先于 lock 是刻意的：桌面端「技能 → 已安装」读的是 local-workspace，
+ * 而运行中的 host 可能把 lock 写在自己的账号目录下；按 lock 优先会把技能装到
+ * 应用不读的目录（0.1.26 的真实事故）。
+ */
+export function selectDshHome(candidates: DshHomeCandidate[]): string | undefined {
+  const formRank: Record<DshHomeCandidate['form'], number> = {
+    'local-workspace': 3,
+    accounts: 2,
+    'signed-out': 1,
+  };
+  const sorted = [...candidates].sort(
+    (left, right) =>
+      formRank[right.form] - formRank[left.form] ||
+      Number(right.running) - Number(left.running) ||
+      right.mtimeMs - left.mtimeMs
+  );
+  return sorted[0]?.path;
+}
+
 /**
  * DeepexiWorks 桌面端（DSH 版）当前活跃的 DSH home。
  *
@@ -99,9 +133,13 @@ export function desktopAppDataBases(
  * - `<应用数据>/com.deepexi.deepexiworks[.test]/signed-out/dsh`       未登录
  * （`.test` 后缀是测试版，与正式版并存；应用数据目录见 desktopAppDataBases。）
  *
- * 「发现 → 已安装技能」只读**活跃**那一个 home 下的 `skills/`，所以必须挑对目录。
- * 判定依据：正在运行的 host 会在自己的 home 留下 `.desktop-host.lock`，这是唯一
- * 直接的活跃证据；没有 lock 时按形态权重 + 目录 mtime 兜底。
+ * 选择顺序（按桌面端实际加载技能的目录）：
+ * 1. `local-workspace` —— 应用「技能 → 已安装」读的就是这里（手工拷贝即可出现在列表中）。
+ * 2. `accounts/<hash>` —— 仅在本地工作区不存在时回退（旧版本/纯登录态）。
+ * 3. `signed-out` —— 最后兜底。
+ *
+ * 同一层里若有多个候选（正式版/测试版并存），用 `.desktop-host.lock`（正在运行的
+ * host 留下的唯一直接证据）优先，其次比目录 mtime。
  *
  * 注意：该结果按进程计算一次（CLI 是短生命周期进程）。桌面端切换账号后新 home
  * 是空的，需要重新执行一次安装。
@@ -113,30 +151,33 @@ function resolveDshDesktopHome(): string | undefined {
     )
   );
 
-  const candidates: { dshHome: string; score: number }[] = [];
-
-  const consider = (dshHome: string, weight: number) => {
-    if (!existsSync(dshHome)) return;
-    const running = existsSync(join(dshHome, '.desktop-host.lock')) ? 1000 : 0;
-    candidates.push({ dshHome, score: running + weight });
+  const candidates: DshHomeCandidate[] = [];
+  const consider = (path: string, form: DshHomeCandidate['form']) => {
+    if (!existsSync(path)) return;
+    candidates.push({
+      path,
+      form,
+      running: existsSync(join(path, '.desktop-host.lock')),
+      mtimeMs: mtimeOf(path),
+    });
   };
 
   for (const dataDir of dataDirs) {
-    if (!existsSync(dataDir)) continue;
-    consider(join(dataDir, 'local-workspace', 'dsh'), 100);
-    consider(join(dataDir, 'signed-out', 'dsh'), 10);
+    consider(join(dataDir, 'local-workspace', 'dsh'), 'local-workspace');
+    consider(join(dataDir, 'signed-out', 'dsh'), 'signed-out');
+
     let accounts: string[] = [];
     try {
       accounts = readdirSync(join(dataDir, 'accounts'));
     } catch {
       // 无 accounts 目录：该形态下尚未登录过
     }
-    for (const account of accounts) consider(join(dataDir, 'accounts', account, 'dsh'), 50);
+    for (const account of accounts) {
+      consider(join(dataDir, 'accounts', account, 'dsh'), 'accounts');
+    }
   }
 
-  if (candidates.length === 0) return undefined;
-  candidates.sort((left, right) => right.score - left.score || mtimeOf(right.dshHome) - mtimeOf(left.dshHome));
-  return candidates[0]!.dshHome;
+  return selectDshHome(candidates);
 }
 
 const dshDesktopHome = resolveDshDesktopHome();

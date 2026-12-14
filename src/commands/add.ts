@@ -1,5 +1,6 @@
 import * as p from '@clack/prompts';
 import pc from 'picocolors';
+import { dirname } from 'path';
 import { parseSource, resolveShorthand, registerGitlabHosts } from '../source-parser.ts';
 import { cloneRepo, copyLocalDir, cleanupTempDir, GitCloneError } from '../git.ts';
 import { discoverSkills, getSkillDisplayName, getSkillCategory } from '../skills.ts';
@@ -366,6 +367,21 @@ export async function runAdd(args: string[], options: AddOptions): Promise<void>
   if (results.length > 0) {
     console.log('');
     p.log.success(`安装完成！共安装 ${selectedSkills.length} 个 skill 到 ${targetAgents.length} 个 agent`);
+
+    // 目标目录 + 实际落盘数量：桌面端这类「按 home 分散」的 agent 出错时，日志要能自证
+    const destDirs = new Map<string, number>();
+    for (const result of results) {
+      if (result.skipped) continue;
+      const dir = dirname(result.path);
+      destDirs.set(dir, (destDirs.get(dir) ?? 0) + 1);
+    }
+    if (destDirs.size > 0) {
+      console.log('');
+      p.log.info('目标目录：');
+      for (const [dir, count] of [...destDirs.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+        console.log(`   ${pc.dim(dir)}  ${count} 个`);
+      }
+    }
 
     // 按 skill 分组显示
     for (const skill of selectedSkills) {

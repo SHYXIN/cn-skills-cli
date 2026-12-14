@@ -9,6 +9,7 @@ import {
   getNonUniversalAgents,
   partitionByGlobalAvailability,
   globalDirMissingHint,
+  selectDshHome,
 } from '../src/agents.ts';
 import type { AgentConfig } from '../src/types.ts';
 
@@ -141,5 +142,55 @@ describe('桌面端应用数据目录（DeepexiWorks / dsh 探测）', () => {
   it('其它平台优先 XDG_CONFIG_HOME，缺省 ~/.config', () => {
     expect(desktopAppDataBases('linux', homeDir, { XDG_CONFIG_HOME: '/xdg/config' })).toEqual(['/xdg/config']);
     expect(desktopAppDataBases('linux', homeDir, {})).toEqual([join(homeDir, '.config')]);
+  });
+});
+
+describe('dsh 安装目标选择（selectDshHome）', () => {
+  const cand = (
+    path: string,
+    form: 'local-workspace' | 'accounts' | 'signed-out',
+    running = false,
+    mtimeMs = 0
+  ) => ({ path, form, running, mtimeMs });
+
+  it('local-workspace 优先，即使账号目录正在运行（0.1.26 事故回归）', () => {
+    const picked = selectDshHome([
+      cand('/app/accounts/abc/dsh', 'accounts', true, 999),
+      cand('/app/local-workspace/dsh', 'local-workspace', false, 1),
+    ]);
+    expect(picked).toBe('/app/local-workspace/dsh');
+  });
+
+  it('没有 local-workspace 时回退 accounts，再到 signed-out', () => {
+    expect(
+      selectDshHome([
+        cand('/app/signed-out/dsh', 'signed-out', true, 999),
+        cand('/app/accounts/abc/dsh', 'accounts', false, 1),
+      ])
+    ).toBe('/app/accounts/abc/dsh');
+
+    expect(selectDshHome([cand('/app/signed-out/dsh', 'signed-out')])).toBe('/app/signed-out/dsh');
+  });
+
+  it('同形态内正在运行的优先', () => {
+    expect(
+      selectDshHome([
+        cand('/test/local-workspace/dsh', 'local-workspace', false, 999),
+        cand('/prod/local-workspace/dsh', 'local-workspace', true, 1),
+      ])
+    ).toBe('/prod/local-workspace/dsh');
+  });
+
+  it('同形态同运行态时取新修改的那个', () => {
+    expect(
+      selectDshHome([
+        cand('/a/local-workspace/dsh', 'local-workspace', false, 1),
+        cand('/b/local-workspace/dsh', 'local-workspace', false, 2),
+      ])
+    ).toBe('/b/local-workspace/dsh');
+  });
+
+  it('没有候选时返回 undefined', () => {
+    expect(selectDshHome([])).toBeUndefined();
   });
 });
