@@ -67,13 +67,37 @@ function mtimeOf(path: string): number {
 }
 
 /**
+ * 各平台的应用数据根目录，DeepexiWorks 数据目录就在它下面。
+ *
+ * - Windows：`%APPDATA%`（缺省 `~/AppData/Roaming`）
+ * - macOS：`~/Library/Application Support`
+ * - 其它（Linux 等）：`$XDG_CONFIG_HOME`（缺省 `~/.config`）
+ *
+ * 曾经这里写死成 `%APPDATA% || ~/AppData/Roaming`，导致 macOS 上永远返回
+ * 不存在的路径、`dsh` 目标被静默判为「未检测到 DeepexiWorks」。
+ */
+export function desktopAppDataBases(
+  platform: NodeJS.Platform = process.platform,
+  homeDir: string = home,
+  env: NodeJS.ProcessEnv = process.env
+): string[] {
+  if (platform === 'win32') {
+    return [env.APPDATA?.trim() || join(homeDir, 'AppData', 'Roaming')];
+  }
+  if (platform === 'darwin') {
+    return [join(homeDir, 'Library', 'Application Support')];
+  }
+  return [env.XDG_CONFIG_HOME?.trim() || join(homeDir, '.config')];
+}
+
+/**
  * DeepexiWorks 桌面端（DSH 版）当前活跃的 DSH home。
  *
- * 桌面端的 DSH_HOME 不是 `~/.dsh`，而是按账号/运行形态散落在这几个位置：
- * - `<AppData>/com.deepexi.deepexiworks[.test]/local-workspace/dsh`  本地工作区
- * - `<AppData>/com.deepexi.deepexiworks[.test]/accounts/<hash>/dsh`  登录账号
- * - `<AppData>/com.deepexi.deepexiworks[.test]/signed-out/dsh`       未登录
- * （`.test` 后缀是测试版，与正式版并存。）
+ * 桌面端的 DSH_HOME 不是 `~/.dsh`，而是按账号/运行形态散落在应用数据目录下的：
+ * - `<应用数据>/com.deepexi.deepexiworks[.test]/local-workspace/dsh`  本地工作区
+ * - `<应用数据>/com.deepexi.deepexiworks[.test]/accounts/<hash>/dsh`  登录账号
+ * - `<应用数据>/com.deepexi.deepexiworks[.test]/signed-out/dsh`       未登录
+ * （`.test` 后缀是测试版，与正式版并存；应用数据目录见 desktopAppDataBases。）
  *
  * 「发现 → 已安装技能」只读**活跃**那一个 home 下的 `skills/`，所以必须挑对目录。
  * 判定依据：正在运行的 host 会在自己的 home 留下 `.desktop-host.lock`，这是唯一
@@ -83,9 +107,10 @@ function mtimeOf(path: string): number {
  * 是空的，需要重新执行一次安装。
  */
 function resolveDshDesktopHome(): string | undefined {
-  const appData = process.env.APPDATA?.trim() || join(home, 'AppData', 'Roaming');
-  const dataDirs = ['com.deepexi.deepexiworks', 'com.deepexi.deepexiworks.test'].map((name) =>
-    join(appData, name)
+  const dataDirs = desktopAppDataBases().flatMap((appData) =>
+    ['com.deepexi.deepexiworks', 'com.deepexi.deepexiworks.test'].map((name) =>
+      join(appData, name)
+    )
   );
 
   const candidates: { dshHome: string; score: number }[] = [];

@@ -3,6 +3,7 @@ import { join } from 'path';
 import { homedir } from 'os';
 import {
   agents,
+  desktopAppDataBases,
   getAgentConfig,
   getUniversalAgents,
   getNonUniversalAgents,
@@ -107,5 +108,38 @@ describe('全局目录可用性拆分', () => {
   it('全局目录缺失时的提示可执行（dsh 指回 DeepexiWorks）', () => {
     expect(globalDirMissingHint(fake('dsh'))).toContain('DeepexiWorks');
     expect(globalDirMissingHint(fake('copilot'))).toContain('项目级');
+  });
+});
+
+describe('桌面端应用数据目录（DeepexiWorks / dsh 探测）', () => {
+  const homeDir = '/home/tester';
+
+  it('Windows 优先用 %APPDATA%', () => {
+    expect(desktopAppDataBases('win32', homeDir, { APPDATA: 'C:\\Users\\tester\\AppData\\Roaming' })).toEqual([
+      'C:\\Users\\tester\\AppData\\Roaming',
+    ]);
+  });
+
+  it('Windows 缺 %APPDATA% 时回退 ~/AppData/Roaming', () => {
+    expect(desktopAppDataBases('win32', homeDir, {})).toEqual([join(homeDir, 'AppData', 'Roaming')]);
+  });
+
+  it('macOS 用 ~/Library/Application Support（回归：曾回退到 Windows 路径导致 dsh 静默未检测）', () => {
+    // 关键：macOS 上即使存在 APPDATA（某些终端会带），也必须走 App Support
+    expect(desktopAppDataBases('darwin', homeDir, { APPDATA: '/tmp/fake' })).toEqual([
+      join(homeDir, 'Library', 'Application Support'),
+    ]);
+  });
+
+  it('macOS 拼出的 dsh home 与桌面端实际布局一致', () => {
+    const base = desktopAppDataBases('darwin', '/Users/liusu', {})[0]!;
+    expect(join(base, 'com.deepexi.deepexiworks', 'local-workspace', 'dsh', 'skills')).toBe(
+      join('/Users/liusu', 'Library', 'Application Support', 'com.deepexi.deepexiworks', 'local-workspace', 'dsh', 'skills')
+    );
+  });
+
+  it('其它平台优先 XDG_CONFIG_HOME，缺省 ~/.config', () => {
+    expect(desktopAppDataBases('linux', homeDir, { XDG_CONFIG_HOME: '/xdg/config' })).toEqual(['/xdg/config']);
+    expect(desktopAppDataBases('linux', homeDir, {})).toEqual([join(homeDir, '.config')]);
   });
 });
