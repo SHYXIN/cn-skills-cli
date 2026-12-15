@@ -100,6 +100,8 @@ export interface InstallResult {
   mode: 'symlink' | 'copy';
   skipped: boolean;
   symlinkFailed: boolean;
+  /** 额外落点（agent.extraGlobalSkillsDirs 对应的实际路径，与 path 同级） */
+  extraPaths?: string[];
 }
 
 /**
@@ -138,6 +140,16 @@ export async function installSkillForAgent(
       : join(workDir, agent.skillsDir);
     const agentDir = join(agentBase, skillName);
     await copyDirectory(skill.path, agentDir);
+
+    // 同一 agent 的额外并存目录（如 DeepexiWorks 正式版/测试版各一份）
+    const extraBases = isGlobal ? agent.extraGlobalSkillsDirs ?? [] : [];
+    const extraPaths: string[] = [];
+    for (const extraBase of extraBases) {
+      const extraDir = join(extraBase, skillName);
+      await copyDirectory(skill.path, extraDir);
+      extraPaths.push(extraDir);
+    }
+
     return {
       skillName,
       agentName: agent.name,
@@ -147,6 +159,7 @@ export async function installSkillForAgent(
       mode: 'copy',
       skipped: false,
       symlinkFailed: false,
+      ...(extraPaths.length > 0 ? { extraPaths } : {}),
     };
   }
 

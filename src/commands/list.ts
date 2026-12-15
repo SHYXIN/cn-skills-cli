@@ -41,17 +41,22 @@ export async function runList(): Promise<void> {
       // 目录不存在
     }
 
-    // 全局级
-    if (agent.globalSkillsDir) {
+    // 全局级（含同一 agent 的额外并存目录，按路径去重）
+    const globalDirs = [agent.globalSkillsDir, ...(agent.extraGlobalSkillsDirs ?? [])].filter(
+      (dir): dir is string => Boolean(dir)
+    );
+    for (const globalDir of globalDirs) {
       try {
-        const entries = await readdir(agent.globalSkillsDir);
+        const entries = await readdir(globalDir);
         for (const entry of entries) {
-          const stat = await lstat(join(agent.globalSkillsDir, entry));
+          const entryPath = join(globalDir, entry);
+          if (allSkills.some((skill) => skill.path === entryPath)) continue;
+          const stat = await lstat(entryPath);
           if (stat.isDirectory() || stat.isSymbolicLink()) {
             allSkills.push({
               name: entry,
               agent: agent.displayName,
-              path: join(agent.globalSkillsDir, entry),
+              path: entryPath,
               scope: '全局',
             });
           }

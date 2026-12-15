@@ -17,6 +17,8 @@ interface AddOptions {
   skill?: string[];
   source?: 'gitee' | 'github';
   copy?: boolean;
+  /** 逐条打印安装明细（默认只打汇总与目标目录） */
+  verbose?: boolean;
 }
 
 /**
@@ -350,7 +352,7 @@ export async function runAdd(args: string[], options: AddOptions): Promise<void>
           p.log.info(`⊘ ${pc.bold(skill.name)} → ${pc.dim(agent.displayName)} (跳过，agent 目录不存在)`);
         } else if (result.symlinkFailed) {
           p.log.warn(`⚠ ${pc.bold(skill.name)} → ${pc.dim(agent.displayName)} (symlink 失败，已复制)`);
-        } else {
+        } else if (options.verbose) {
           const modeIcon = result.mode === 'symlink' ? '🔗' : '📄';
           p.log.success(`${modeIcon} ${pc.bold(skill.name)} → ${pc.dim(agent.displayName)}`);
         }
@@ -372,8 +374,11 @@ export async function runAdd(args: string[], options: AddOptions): Promise<void>
     const destDirs = new Map<string, number>();
     for (const result of results) {
       if (result.skipped) continue;
-      const dir = dirname(result.path);
-      destDirs.set(dir, (destDirs.get(dir) ?? 0) + 1);
+      const paths = [result.path, ...(result.extraPaths ?? [])];
+      for (const one of paths) {
+        const dir = dirname(one);
+        destDirs.set(dir, (destDirs.get(dir) ?? 0) + 1);
+      }
     }
     if (destDirs.size > 0) {
       console.log('');
@@ -383,8 +388,12 @@ export async function runAdd(args: string[], options: AddOptions): Promise<void>
       }
     }
 
-    // 按 skill 分组显示
-    for (const skill of selectedSkills) {
+    // 按 skill 分组显示（默认不刷屏：只在 --verbose 时逐条列出）
+    if (!options.verbose) {
+      console.log('');
+      p.log.message(pc.dim(`逐条清单已省略（加 --verbose 查看 ${selectedSkills.length} 个技能的落点）`));
+    }
+    for (const skill of options.verbose ? selectedSkills : []) {
       const skillResults = results.filter((r) => r.skillName === sanitizeName(skill.name));
       if (skillResults.length === 0) continue;
 

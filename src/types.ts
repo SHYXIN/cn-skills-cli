@@ -68,6 +68,11 @@ export interface AgentConfig {
   displayName: string;
   skillsDir: string;
   globalSkillsDir: string | undefined;
+  /**
+   * 额外的全局落点（同一 agent 有多份并存目录时用，如 DeepexiWorks 正式版/测试版）。
+   * 安装会复制到 globalSkillsDir + 这里的每一个目录。
+   */
+  extraGlobalSkillsDirs?: string[];
   detectInstalled: () => Promise<boolean>;
   /** 是否属于「通用 agent 集合」（默认 true；false 表示不属于） */
   showInUniversalList?: boolean;

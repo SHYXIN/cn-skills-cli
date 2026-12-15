@@ -36,6 +36,7 @@ ${pc.bold('add 命令选项：')}
   ${pc.dim('--yes')}             跳过确认
   ${pc.dim('--source <gitee|github>')}  强制使用指定源
   ${pc.dim('--copy')}            复制模式（默认 symlink）
+  ${pc.dim('--verbose')}         逐条打印安装明细（默认只打汇总与目标目录）
 
 ${pc.bold('示例：')}
   cn-skills add gitee:owner/repo
@@ -87,6 +88,7 @@ async function main(): Promise<void> {
           skill: parseAgentList(options.skill as string | boolean | string[] | undefined),
           source: options.source as 'gitee' | 'github' | undefined,
           copy: options.copy as boolean,
+          verbose: options.verbose as boolean,
         });
         break;
 

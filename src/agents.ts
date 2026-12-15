@@ -124,6 +124,59 @@ export function selectDshHome(candidates: DshHomeCandidate[]): string | undefine
   return sorted[0]?.path;
 }
 
+function dshDataDirs(): string[] {
+  return desktopAppDataBases().flatMap((appData) =>
+    ['com.deepexi.deepexiworks', 'com.deepexi.deepexiworks.test'].map((name) =>
+      join(appData, name)
+    )
+  );
+}
+
+/**
+ * 所有需要安装的 DSH home（可能多个）。
+ *
+ * 正式版与测试版是两个并存的独立产品，各自有 `<应用数据>/<data dir>/local-workspace/dsh`。
+ * 只挑一个（例如按「正在运行」挑）会让另一份永远落后；实测两个客户端都开着时，
+ * 只有正在跑的那份被更新，正式版就一直是空的。所以这里返回**所有存在的**
+ * local-workspace，正式版在前。
+ *
+ * 一个 local-workspace 都不存在时（只登录过/没进过工作区），回退到单个账号或未登录 home。
+ */
+export function resolveDshDesktopHomes(): string[] {
+  const locals = dshDataDirs()
+    .map((dataDir) => join(dataDir, 'local-workspace', 'dsh'))
+    .filter((path) => existsSync(path));
+  if (locals.length > 0) return locals;
+
+  const candidates: DshHomeCandidate[] = [];
+  const consider = (path: string, form: DshHomeCandidate['form']) => {
+    if (!existsSync(path)) return;
+    candidates.push({
+      path,
+      form,
+      running: existsSync(join(path, '.desktop-host.lock')),
+      mtimeMs: mtimeOf(path),
+    });
+  };
+
+  for (const dataDir of dshDataDirs()) {
+    consider(join(dataDir, 'signed-out', 'dsh'), 'signed-out');
+
+    let accounts: string[] = [];
+    try {
+      accounts = readdirSync(join(dataDir, 'accounts'));
+    } catch {
+      // 无 accounts 目录：该形态下尚未登录过
+    }
+    for (const account of accounts) {
+      consider(join(dataDir, 'accounts', account, 'dsh'), 'accounts');
+    }
+  }
+
+  const fallback = selectDshHome(candidates);
+  return fallback ? [fallback] : [];
+}
+
 /**
  * DeepexiWorks 桌面端（DSH 版）当前活跃的 DSH home。
  *
@@ -180,7 +233,8 @@ function resolveDshDesktopHome(): string | undefined {
   return selectDshHome(candidates);
 }
 
-const dshDesktopHome = resolveDshDesktopHome();
+const dshDesktopHomes = resolveDshDesktopHomes();
+const dshDesktopHome = dshDesktopHomes[0];
 
 /**
  * Agent 注册表 — 全量对齐上游 vercel-labs/skills（80+ agent），并保留 cn 特有项。
@@ -951,7 +1005,18 @@ export const agents: AgentConfig[] = [
   // DeepexiWorks 桌面端（DSH 版）：只认活跃账号 home 下的 skills/，且该目录必须是**真目录**
   // （dsh-deepworks-skills 用 lstat 扫描，junction/symlink 会被静默跳过），故恒用复制、
   // 且只写 agent 目录、不落 ~/.agents/skills —— 省掉一份副本。
-  { name: 'dsh', displayName: 'DeepexiWorks', skillsDir: '.dsh/skills', globalSkillsDir: dshDesktopHome ? join(dshDesktopHome, 'skills') : undefined, forceCopy: true, detectInstalled: async () => dshDesktopHome !== undefined },
+  // DeepexiWorks 桌面端（DSH 版）：写到各版本自己的 local-workspace/dsh/skills。
+  // 该目录必须是**真目录**（dsh-deepworks-skills 用 lstat 扫描，junction/symlink 会被静默跳过），
+  // 故恒用复制、不落 ~/.agents/skills。正式版与测试版并存时两份都写（见 resolveDshDesktopHomes）。
+  {
+    name: 'dsh',
+    displayName: 'DeepexiWorks',
+    skillsDir: '.dsh/skills',
+    globalSkillsDir: dshDesktopHome ? join(dshDesktopHome, 'skills') : undefined,
+    extraGlobalSkillsDirs: dshDesktopHomes.slice(1).map((homeDir) => join(homeDir, 'skills')),
+    forceCopy: true,
+    detectInstalled: async () => dshDesktopHome !== undefined,
+  },
   // GitHub Copilot (Workspace)：项目级 .github/skills，与通用 agent github-copilot 不同。
   { name: 'copilot', displayName: 'GitHub Copilot (Workspace)', skillsDir: '.github/skills', globalSkillsDir: undefined, detectInstalled: async () => existsSync(join(process.cwd(), '.github')) },
 ];
