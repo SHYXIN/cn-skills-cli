@@ -46,9 +46,17 @@ cn-skills list
 # 移除 skill
 cn-skills remove my-skill
 
+# 把已有 skill 从 ~/.agents/skills 同步到其他 agent（先预览）
+cn-skills sync ui-ux-pro-max --agent workbuddy,opencode --dry-run
+
+# 确认后执行（或加 --all 同步全部）
+cn-skills sync ui-ux-pro-max --agent workbuddy,opencode --yes
+
 # 查看/初始化配置
 cn-skills config --init
 ```
+
+帮助按命令拆分：`cn-skills --help` 只看命令入口，`cn-skills help add` / `cn-skills help sync` 看细节。
 
 ## 支持的源格式
 
@@ -61,6 +69,32 @@ cn-skills config --init
 | GitHub URL | `https://github.com/owner/repo` |
 | Git SSH | `git@gitee.com:owner/repo.git` |
 | 本地路径 | `./local/path` |
+
+## 同步已有 skills（sync）
+
+有些外部安装器（例如 `uipro`）只覆盖部分 agent 目录。`sync` 把 canonical `~/.agents/skills` 中已经存在的 skill 分发到其他 agent 的全局技能目录：
+
+```bash
+# 默认源 ~/.agents/skills；先看计划
+cn-skills sync ui-ux-pro-max --agent workbuddy,opencode --dry-run
+
+# 执行（不写 skills-lock.json；内容相同的目标跳过）
+cn-skills sync ui-ux-pro-max --agent workbuddy,opencode --yes
+
+# 同步源目录里的全部 skill；--copy 强制复制；--force 覆盖不同内容
+cn-skills sync --all --agent workbuddy,opencode --copy --yes
+
+# 自定义源目录
+cn-skills sync --from ./my-skills --all --agent claude-code --dry-run
+```
+
+行为边界：
+
+- 只读 `~/.agents/skills`（或 `--from` 指定的目录），**不联网、不拉源、不修改 lock**
+- 目标已存在且内容相同 → 幂等跳过；内容不同 → 默认冲突跳过，`--force` 才覆盖
+- 复用 agent 注册表的安装语义：`workbuddy`、`dsh` 恒复制，其余按 `--copy` / `installMode`
+- `--agent` 省略时自动检测已安装 agent；源目录本身（如 codex 的 `~/.agents/skills`）会跳过
+- 不带 skill 名且不带 `--all` 时只列出候选，不默认全量复制
 
 ## 配置
 
@@ -104,9 +138,11 @@ src/
 ├── cli.ts              # CLI 入口，命令路由
 ├── commands/
 │   ├── add.ts          # 安装命令
+│   ├── sync.ts         # 已有 skill 本地同步（不拉源、不改 lock）
 │   ├── search.ts       # 搜索中文索引
 │   ├── list.ts         # 列出已安装
 │   └── remove.ts       # 移除 skill
+├── help.ts             # 顶层 / 命令级帮助（顶层只做入口）
 ├── source-parser.ts    # 源解析（支持 Gitee/GitHub/GitLab/本地）
 ├── git.ts              # Git 克隆（支持镜像加速）
 ├── skills.ts           # Skill 发现（扫描 SKILL.md）

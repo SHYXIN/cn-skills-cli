@@ -7,6 +7,20 @@ export interface ParsedCliArgs {
 /** 值可重复的选项（收集后续所有非 flag 参数） */
 const VARIADIC_OPTIONS = new Set(['agent', 'skill']);
 
+/** 纯布尔开关：不消费后面的位置参数（如 `sync --all ui-ux-pro-max`） */
+const BOOLEAN_OPTIONS = new Set([
+  'global',
+  'project',
+  'yes',
+  'copy',
+  'verbose',
+  'dry-run',
+  'force',
+  'all',
+  'init',
+  'help',
+]);
+
 /**
  * 解析命令行参数，分离命令、位置参数和选项。
  * --agent / --skill 为变长选项：后面的连续非 flag 参数都归入该选项（数组）。
@@ -19,8 +33,16 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
 
   for (let i = 1; i < args.length; i++) {
     const arg = args[i];
+    if (arg === '-h') {
+      options.help = true;
+      continue;
+    }
     if (arg.startsWith('--')) {
       const key = arg.slice(2);
+      if (BOOLEAN_OPTIONS.has(key)) {
+        options[key] = true;
+        continue;
+      }
       if (VARIADIC_OPTIONS.has(key)) {
         const values: string[] = [];
         while (i + 1 < args.length && !args[i + 1].startsWith('--')) {

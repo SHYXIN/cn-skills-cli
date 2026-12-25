@@ -62,4 +62,18 @@ describe('parseCliArgs', () => {
     const r = parseCliArgs(['node', 'cli', 'add', 'repo', '--agent']);
     expect(r.options.agent).toBe(true);
   });
+
+  it('布尔开关不消费后面的位置参数', () => {
+    const r = parseCliArgs(['node', 'cli', 'sync', '--all', 'ui-ux-pro-max', '--dry-run']);
+    expect(r.positional).toEqual(['ui-ux-pro-max']);
+    expect(r.options.all).toBe(true);
+    expect(r.options['dry-run']).toBe(true);
+  });
+
+  it('-h 解析为 help 开关', () => {
+    const r = parseCliArgs(['node', 'cli', 'add', '-h']);
+    expect(r.command).toBe('add');
+    expect(r.options.help).toBe(true);
+    expect(r.positional).toEqual([]);
+  });
 });

@@ -20,6 +20,10 @@ _避免_：common agent、shared agent
 `AgentConfig` 上的覆盖标记，令某 agent 无视全局 symlink/copy 模式、恒用复制（`workbuddy` 用，因其只扫全局目录且 symlink 支持未知）。
 _避免_：noSymlink、copyOnly
 
+**Sync**:
+把 canonical `~/.agents/skills` 中已有 skill 分发到其他 agent 全局目录的本地操作（`src/commands/sync.ts`）。不联网、不拉源、不写 `skills-lock.json`；目标相同则幂等跳过，不同则默认冲突跳过。
+_避免_：reinstall、update、mirror
+
 **Skill source**:
 托管一个或多个技能的 git 仓库（或子路径）——如 `SHYXIN/skills`、`mattpocock/skills`。由 `parseSource` / `resolveShorthand` 解析为具体 URL + 平台。
 _避免_：skill repo、skill pack

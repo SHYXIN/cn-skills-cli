@@ -6,68 +6,13 @@ import { runAdd } from './commands/add.ts';
 import { runFind } from './commands/find.ts';
 import { runList } from './commands/list.ts';
 import { runRemove } from './commands/remove.ts';
+import { runSync } from './commands/sync.ts';
 import { runUpdate } from './commands/update.ts';
 import { parseCliArgs, parseAgentList } from './args.ts';
+import { getRootHelp, getCommandHelp } from './help.ts';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8'));
 const VERSION = pkg.version;
-
-function showHelp(): void {
-  console.log(`
-${pc.bold('cn-skills')} v${VERSION}
-${pc.dim('中国优化的 AI Agent Skills 安装工具')}
-
-${pc.bold('用法：')}
-  cn-skills <command> [options]
-
-${pc.bold('命令：')}
-  ${pc.cyan('add')} <source>     安装 skill
-  ${pc.cyan('update')} [名称...]  更新已安装的 skills（重新从源拉取覆盖）
-  ${pc.cyan('find')} [关键词]    从 skills.sh 搜索 skills（对齐 npx skills find）
-  ${pc.cyan('list')}            列出已安装的 skills
-  ${pc.cyan('remove')} <name>   移除已安装的 skill
-  ${pc.cyan('config')}          查看/初始化配置文件
-  ${pc.cyan('help')}            显示帮助信息
-  ${pc.cyan('version')}         显示版本号
-
-${pc.bold('add 命令选项：')}
-  ${pc.dim('--agent <name>')}    指定 agent（默认自动检测）
-  ${pc.dim('--global')}          全局安装（~/.agents/skills/）
-  ${pc.dim('--yes')}             跳过确认
-  ${pc.dim('--source <gitee|github>')}  强制使用指定源
-  ${pc.dim('--copy')}            复制模式（默认 symlink）
-  ${pc.dim('--verbose')}         逐条打印安装明细（默认只打汇总与目标目录）
-
-${pc.bold('示例：')}
-  cn-skills add gitee:owner/repo
-  cn-skills add github:anthropics/skills
-  cn-skills add owner/repo --source gitee
-  cn-skills add ./my-skills --agent dsh     # 装到 DeepexiWorks 桌面端
-  cn-skills find python          # 从 GitHub 搜索 python 相关 skills
-  cn-skills find                 # 浏览热门 skills
-  cn-skills list
-  cn-skills remove my-skill
-
-${pc.bold('DeepexiWorks 桌面端（DSH 版）：')}
-  ${pc.dim('--agent dsh')} 把技能复制到当前活跃账号的 ${pc.dim('<DSH home>/skills')}，
-  也就是「发现 → 已安装技能」读取的位置。
-  该目录被桌面端用 lstat 扫描，junction/symlink 会被静默跳过，故此目标恒用复制模式。
-  桌面端切换账号后新的 home 是空的，需要重跑一次安装。
-
-${pc.bold('支持的源格式：')}
-  ${pc.dim('·')} owner/repo               shorthand（按配置优先级自动选择源）
-  ${pc.dim('·')} gitee:owner/repo         强制从 Gitee 安装
-  ${pc.dim('·')} github:owner/repo        强制从 GitHub 安装
-  ${pc.dim('·')} https://gitee.com/...    完整 URL
-  ${pc.dim('·')} https://github.com/...   完整 URL
-  ${pc.dim('·')} git@host:owner/repo.git  SSH 地址
-  ${pc.dim('·')} ./local/path             本地路径
-
-${pc.bold('GitHub 加速：')}
-  自动检测可用镜像（gh-proxy.org / kkgithub.com 等）
-  无需手动配置，克隆 GitHub 仓库时自动加速
-`);
-}
 
 function showVersion(): void {
   console.log(`cn-skills v${VERSION}`);
@@ -76,8 +21,32 @@ function showVersion(): void {
 async function main(): Promise<void> {
   const { command, positional, options } = parseCliArgs(process.argv);
   const agentList = parseAgentList(options.agent as string | boolean | string[] | undefined);
+  const helpRequested =
+    options.help === true || command === '--help' || command === '-h';
 
   try {
+    if (command === 'help') {
+      const target = positional[0];
+      if (!target) {
+        console.log(getRootHelp(VERSION));
+        return;
+      }
+      const text = getCommandHelp(target);
+      if (!text) {
+        console.error(pc.yellow(`未知命令：${target}`));
+        console.log(getRootHelp(VERSION));
+        return;
+      }
+      console.log(text);
+      return;
+    }
+
+    if (helpRequested) {
+      const text = command === '--help' || command === '-h' ? undefined : getCommandHelp(command);
+      console.log(text ?? getRootHelp(VERSION));
+      return;
+    }
+
     switch (command) {
       case 'add':
       case 'install':
@@ -89,6 +58,18 @@ async function main(): Promise<void> {
           source: options.source as 'gitee' | 'github' | undefined,
           copy: options.copy as boolean,
           verbose: options.verbose as boolean,
+        });
+        break;
+
+      case 'sync':
+        await runSync(positional, {
+          agent: agentList.length > 0 ? agentList : undefined,
+          from: typeof options.from === 'string' ? options.from : undefined,
+          copy: options.copy === true,
+          dryRun: options['dry-run'] === true,
+          yes: options.yes === true,
+          force: options.force === true,
+          all: options.all === true,
         });
         break;
 
@@ -120,7 +101,7 @@ async function main(): Promise<void> {
         });
         break;
 
-      case 'config':
+      case 'config': {
         const { loadConfig, initConfig, CONFIG_FILE } = await import('./config.ts');
         if (options.init) {
           await initConfig();
@@ -131,6 +112,7 @@ async function main(): Promise<void> {
           console.log(JSON.stringify(config, null, 2));
         }
         break;
+      }
 
       case 'version':
       case '-v':
@@ -142,7 +124,7 @@ async function main(): Promise<void> {
       case '-h':
       case '--help':
       default:
-        showHelp();
+        console.log(getRootHelp(VERSION));
         break;
     }
   } catch (error) {

@@ -237,6 +237,159 @@ export async function installSkillForAgent(
   };
 }
 
+async function compareDirectories(left: string, right: string): Promise<boolean> {
+  const [leftEntries, rightEntries] = await Promise.all([
+    readdir(left, { withFileTypes: true }),
+    readdir(right, { withFileTypes: true }),
+  ]);
+  const visible = (entry: { name: string }) => entry.name !== '.git' && entry.name !== '__pycache__';
+  const leftNames = leftEntries.filter(visible).map((e) => e.name).sort();
+  const rightNames = rightEntries.filter(visible).map((e) => e.name).sort();
+  if (leftNames.length !== rightNames.length) return false;
+  for (let i = 0; i < leftNames.length; i++) {
+    if (leftNames[i] !== rightNames[i]) return false;
+    const leftPath = join(left, leftNames[i]);
+    const rightPath = join(right, rightNames[i]);
+    const [leftStat, rightStat] = await Promise.all([lstat(leftPath), lstat(rightPath)]);
+    if (leftStat.isSymbolicLink() || rightStat.isSymbolicLink()) {
+      if (!leftStat.isSymbolicLink() || !rightStat.isSymbolicLink()) return false;
+      if (normalize(await realpath(leftPath)) !== normalize(await realpath(rightPath))) return false;
+      continue;
+    }
+    if (leftStat.isDirectory() !== rightStat.isDirectory()) return false;
+    if (leftStat.isDirectory()) {
+      if (!(await compareDirectories(leftPath, rightPath))) return false;
+    } else {
+      const [leftContent, rightContent] = await Promise.all([readFile(leftPath), readFile(rightPath)]);
+      if (!leftContent.equals(rightContent)) return false;
+    }
+  }
+  return true;
+}
+
+async function treesEqual(sourceDir: string, targetPath: string): Promise<boolean> {
+  try {
+    const targetStat = await lstat(targetPath);
+    if (targetStat.isSymbolicLink()) {
+      return normalize(await realpath(targetPath)) === normalize(await realpath(sourceDir));
+    }
+    if (!targetStat.isDirectory()) return false;
+    return await compareDirectories(sourceDir, targetPath);
+  } catch {
+    return false;
+  }
+}
+
+export interface SyncTargetResult {
+  path: string;
+  mode: 'symlink' | 'copy';
+  status: 'would-sync' | 'synced' | 'same' | 'conflict' | 'skipped' | 'error';
+  reason?: string;
+}
+
+export interface SyncResult {
+  skillName: string;
+  agentName: string;
+  agentDisplayName: string;
+  targets: SyncTargetResult[];
+}
+
+/**
+ * 把 canonical 源目录中的一个 skill 分发到某个 agent 的全局目录。
+ *
+ * 与 installSkillForAgent 的区别：不先复制到 canonical（sync 的来源本身就是
+ * canonical），只处理 agent 全局目录（含 extraGlobalSkillsDirs）。默认不会覆盖
+ * 已存在且内容不同的目标；force 才会替换。
+ */
+export async function syncSkillDirToAgent(params: {
+  skillName: string;
+  sourceDir: string;
+  agent: AgentConfig;
+  isGlobal: boolean;
+  mode: 'symlink' | 'copy';
+  dryRun?: boolean;
+  force?: boolean;
+  cwd?: string;
+}): Promise<SyncResult> {
+  const skillName = sanitizeName(params.skillName);
+  const sourceDir = resolve(params.sourceDir);
+  const workDir = params.cwd || process.cwd();
+  const effectiveMode: 'symlink' | 'copy' = params.agent.forceCopy ? 'copy' : params.mode;
+  const bases = params.isGlobal
+    ? [params.agent.globalSkillsDir, ...(params.agent.extraGlobalSkillsDirs ?? [])].filter(
+        (base): base is string => Boolean(base)
+      )
+    : [join(workDir, params.agent.skillsDir)];
+
+  const targets: SyncTargetResult[] = [];
+  for (const base of bases) {
+    const targetDir = join(base, skillName);
+    if (!isPathSafe(targetDir, base)) {
+      targets.push({ path: targetDir, mode: effectiveMode, status: 'error', reason: '路径遍历检测' });
+      continue;
+    }
+    if (normalize(resolve(targetDir)) === normalize(sourceDir)) {
+      targets.push({ path: targetDir, mode: effectiveMode, status: 'skipped', reason: '源目录本身' });
+      continue;
+    }
+
+    let exists = false;
+    try {
+      await lstat(targetDir);
+      exists = true;
+    } catch {
+      // 目标不存在
+    }
+    if (exists) {
+      if (await treesEqual(sourceDir, targetDir)) {
+        targets.push({ path: targetDir, mode: effectiveMode, status: 'same' });
+        continue;
+      }
+      if (!params.force) {
+        targets.push({ path: targetDir, mode: effectiveMode, status: 'conflict' });
+        continue;
+      }
+    }
+    if (params.dryRun) {
+      targets.push({ path: targetDir, mode: effectiveMode, status: 'would-sync' });
+      continue;
+    }
+
+    try {
+      if (exists) {
+        const targetStat = await lstat(targetDir);
+        if (targetStat.isSymbolicLink()) await unlink(targetDir);
+        else await rm(targetDir, { recursive: true, force: true });
+      }
+      if (effectiveMode === 'copy') {
+        await copyDirectory(sourceDir, targetDir);
+        targets.push({ path: targetDir, mode: 'copy', status: 'synced' });
+      } else {
+        const linked = await createSymlink(sourceDir, targetDir);
+        if (linked) {
+          targets.push({ path: targetDir, mode: 'symlink', status: 'synced' });
+        } else {
+          await copyDirectory(sourceDir, targetDir);
+          targets.push({ path: targetDir, mode: 'copy', status: 'synced', reason: 'symlink 失败，已回退复制' });
+        }
+      }
+    } catch (error) {
+      targets.push({
+        path: targetDir,
+        mode: effectiveMode,
+        status: 'error',
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return {
+    skillName,
+    agentName: params.agent.name,
+    agentDisplayName: params.agent.displayName,
+    targets,
+  };
+}
+
 /**
  * 列出所有已安装的 skills。
  */
