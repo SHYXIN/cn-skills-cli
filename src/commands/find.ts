@@ -36,8 +36,7 @@ async function searchSkillsAPI(query: string): Promise<SearchSkill[]> {
 
 /**
  * 搜索 skills 并交互式选择安装。
- * 对齐 npx skills find 命令，数据源为 skills.sh。
- * 显示格式参考 skills-cn：source@name installs + skills.sh 链接
+ * 数据源为 skills.sh。
  */
 export async function runFind(args: string[]): Promise<void> {
   const keyword = args.join(' ');

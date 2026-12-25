@@ -1,6 +1,6 @@
 # cn-skills-cli
 
-中国优化的 `npx skills` 平替——从 GitHub / Gitee / GitLab 安装 AI agent skills，带 Gitee 镜像加速与中文索引，让国内用户免翻墙安装。
+中国优化的 `npx skills` 平替——从 GitHub / Gitee / GitLab 安装 AI agent skills，带 Gitee 镜像加速与技能搜索，让国内用户免翻墙安装。
 
 ## Agent skills
 

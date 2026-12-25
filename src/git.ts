@@ -21,7 +21,7 @@ export class GitCloneError extends Error {
 
 /**
  * 内置 GitHub 代理清单（按优先级排序）。
- * 均经实测可 `git clone`（见 ADR-0004）。前四个为前缀式，gitclone.com 为路径式。
+ * 前四个为前缀式，gitclone.com 为路径式（见 ADR-0004）。
  */
 export const DEFAULT_GITHUB_PROXIES = [
   'https://gh-proxy.org',
@@ -152,7 +152,7 @@ function cloneTimeoutMs(): number {
   return Number.isFinite(env) && env > 0 ? env : CLONE_TIMEOUT_MS;
 }
 
-/** 认证/网络错误标记（与历史行为保持一致的一组子串匹配） */
+/** 认证/网络错误标记（一组子串匹配） */
 const CLONE_AUTH_ERROR_MARKERS = [
   'Authentication failed',
   'could not read Username',
@@ -276,7 +276,6 @@ async function doClone(cloneUrl: string, ref: string | undefined): Promise<strin
  * cone 模式仅检出技能目录。服务端需支持 filter 能力：GitHub 直连与透传 git 协议的
  * 前缀代理（gh-proxy.org 等）支持；gitclone.com 路径式代理不支持——失败由 cloneRepo
  * 回退整仓浅克隆。
- * 巨型仓库收益实测：deepseek-harness 整仓浅克隆 211 MiB / 2.5 分钟 → 稀疏 5.6 MiB / 6 秒。
  */
 async function doSparseClone(
   cloneUrl: string,
@@ -287,8 +286,7 @@ async function doSparseClone(
 
   const args = sparseCloneArgs(cloneUrl, ref);
   args.push(tempDir);
-  // 稀疏尝试用独立紧凑预算：正常 6~72s 即完成，吊死的候选早断早换，
-  // 不给每个候选吃满整仓的 300s（最坏情况不比改造前更差）
+  // 稀疏尝试用独立紧凑超时：持续无响应的候选尽早切换，避免占用整仓克隆预算。
   let result = await runGit(args, SPARSE_ATTEMPT_TIMEOUT_MS);
   if (!result.ok) {
     await rm(tempDir, { recursive: true, force: true }).catch(() => {});
@@ -297,7 +295,7 @@ async function doSparseClone(
   }
 
   // 列出 HEAD 全部文件路径（blob:none 下 tree 元数据已就位，本地执行、零额外网络），
-  // 据此推导技能目录，避开 api.github.com（国内直连不可靠，实测 10s 超时）。
+  // 据此推导技能目录，避免调用 api.github.com（国内直连可能超时）。
   result = await runGit(['-C', tempDir, 'ls-tree', '-r', '--name-only', 'HEAD'], SPARSE_ATTEMPT_TIMEOUT_MS);
   if (result.ok) {
     const dirs = skillDirsFromPaths(result.stdout.split(/\r?\n/).filter(Boolean), subpath);

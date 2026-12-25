@@ -3,7 +3,7 @@
  *
  * 输入 `git ls-tree -r --name-only HEAD` 的输出（正斜杠文件路径），
  * 输出需要稀疏检出的技能目录。大小写敏感：`badge-skill.md` 之类的
- * 文件不会被误判为 SKILL.md（Windows 上的教训）。
+ * 文件不会被误判为 SKILL.md。
  */
 export function skillDirsFromPaths(paths: string[], subpath?: string): string[] {
   const dirs = new Set<string>();

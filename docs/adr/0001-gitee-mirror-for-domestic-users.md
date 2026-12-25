@@ -13,7 +13,7 @@ Accepted
 - **国内路径走 Gitee**：`cn-skills` 以 HTTPS 从 `gitee.com` 克隆镜像仓库，无需 VPN。
 - **GitHub 源自动镜像**：`SHYXIN/skills`、`mattpocock/skills` 等 GitHub 仓库通过各自的 GitHub Actions 镜像工作流推到 Gitee（owner 大小写差异：`SHYXIN` → `theshyxin`）。
 - **`SOURCE_ALIASES` 显式桥接**：`src/source-parser.ts` 把常用 shorthand 直接映射到 Gitee 源（如 `SHYXIN/skills` → `gitee:theshyxin/skills`），避免运行时再探测，也处理 owner 大小写不一致。
-- **国外路径保留**：显式 `github:` 前缀或原始 `owner/repo` 仍走 GitHub。
+- **国外路径保留**：显式 `github:` 前缀仍走 GitHub；shorthand `owner/repo` 当前按 `sourcePriority` 自动选源（默认 Gitee 优先，见 `src/types.ts` 与 `src/source-parser.ts`）。
 
 ## Consequences
 

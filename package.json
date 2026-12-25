@@ -1,7 +1,7 @@
 {
   "name": "cn-skills-cli",
   "version": "0.1.28",
-  "description": "中国优化的 AI Agent Skills 安装工具 - 支持 Gitee/GitHub 双源、镜像加速、中文索引",
+  "description": "中国优化的 AI Agent Skills 安装工具 - 支持 Gitee/GitHub/GitLab/本地路径、镜像加速、稀疏拉取、技能搜索",
   "type": "module",
   "bin": {
     "cn-skills": "dist/cli.js",

@@ -9,7 +9,7 @@ export function getRootHelp(version: string): string {
 用法：cn-skills <command> [options]
 
 命令：
-  add <source>     安装 skill（Gitee / GitHub / 本地路径）
+  add <source>     安装 skill（Gitee / GitHub / GitLab / 本地路径）
   sync [skill...]  把已有 skill 同步到其他 agent（--all / --from / --agent）
   update [名称...] 重新拉取并更新已安装 skills
   find [关键词]    搜索 skills
