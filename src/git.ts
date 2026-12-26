@@ -60,6 +60,18 @@ async function writeMirrorCache(proxy: string): Promise<void> {
   }
 }
 
+/** 代理实际 clone 失败时清掉指向它的缓存，下次探测会重新选代理。 */
+async function invalidateMirrorCache(proxy: string): Promise<void> {
+  try {
+    const cached = await readMirrorCache();
+    if (cached?.proxy === proxy) {
+      await rm(MIRROR_CACHE_FILE, { force: true });
+    }
+  } catch {
+    // 清缓存失败不影响主流程
+  }
+}
+
 /**
  * 把 GitHub 原始 URL 映射到代理 URL。
  * - 前缀式：https://github.com/o/r → https://<proxy>/https://github.com/o/r
@@ -145,6 +157,39 @@ export interface CloneOptions {
    * subpath：稀疏检出时的子路径过滤（与 discoverSkills 的 subpath 语义一致）。
    */
   sparse?: { subpath?: string };
+}
+
+export interface CloneCandidate {
+  url: string;
+  /** 该候选来自某个 GitHub 代理时记录代理前缀；直连候选为空 */
+  proxy?: string;
+}
+
+/**
+ * 依次尝试克隆候选，全部失败时抛出最后一个错误。
+ *
+ * 代理候选的任何失败（包括 Authentication failed / Repository not found 这类
+ * 认证类报错）都只说明该代理不可用：清掉它的 mirror-cache 后继续尝试下一个
+ * 代理或直连。只有直连候选也失败时才会作为最后一个错误上抛（此时认证类错误
+ * 通常确实代表私有仓库/无权限）。
+ */
+export async function tryCloneCandidates(
+  candidates: CloneCandidate[],
+  attempt: (candidate: CloneCandidate) => Promise<string>,
+  onProxyFailure?: (proxy: string) => Promise<void> | void
+): Promise<string> {
+  let lastError: unknown;
+  for (const candidate of candidates) {
+    try {
+      return await attempt(candidate);
+    } catch (error) {
+      if (candidate.proxy) {
+        await onProxyFailure?.(candidate.proxy);
+      }
+      lastError = error;
+    }
+  }
+  throw lastError ?? new GitCloneError('克隆失败：没有可用候选', '');
 }
 
 function cloneTimeoutMs(): number {
@@ -322,46 +367,43 @@ async function doSparseClone(
  *
  * 流程（github 源且启用代理时）：
  * 1. `git ls-remote` 预探测，把第一个可用代理提到最前；
- * 2. 按序尝试各代理 clone，失败则回退下一个；
- * 3. 最后回退直连 GitHub。
- * 认证错误立即抛出，不做无谓重试。
+ * 2. 按序尝试各代理 clone，失败（含认证类错误）则回退下一个，并清掉失效代理的缓存；
+ * 3. 最后回退直连 GitHub；只有直连也认证失败才按私有仓库/无权限报错。
  */
 export async function cloneRepo(url: string, options: CloneOptions = {}): Promise<string> {
   const { ref, proxyEnabled = false, proxyList = [], sparse } = options;
   const isGithub = url.includes('github.com');
 
-  const candidates: string[] = [];
+  const candidates: CloneCandidate[] = [];
   if (isGithub && proxyEnabled) {
     const proxies = proxyList.length > 0 ? proxyList : DEFAULT_GITHUB_PROXIES;
     const ordered = await orderProxiesByProbe(url, proxies);
-    for (const proxy of ordered) candidates.push(applyProxy(url, proxy));
+    for (const proxy of ordered) candidates.push({ url: applyProxy(url, proxy), proxy });
   }
-  candidates.push(url); // 直连兜底
+  candidates.push({ url }); // 直连兜底
+
+  const onProxyFailure = (proxy: string) => invalidateMirrorCache(proxy);
 
   // ── 稀疏快车道：partial clone 只检出技能目录（仅 GitHub 源，其他源忽略）──
   // 逐候选尝试（代理优先、直连兜底）；候选不支持 filter（如 gitclone.com 路径式代理）
   // 时失败换下一个；全部候选失败则落回下方整仓浅克隆（原有行为）。
   if (sparse && isGithub) {
-    for (const candidate of candidates) {
-      try {
-        return await doSparseClone(candidate, ref, sparse.subpath);
-      } catch (error) {
-        // 认证错误立即上抛（与整仓循环同语义），其余失败换下一个候选
-        if (error instanceof GitCloneError && error.isAuthError) throw error;
-      }
+    try {
+      return await tryCloneCandidates(
+        candidates,
+        (candidate) => doSparseClone(candidate.url, ref, sparse.subpath),
+        onProxyFailure
+      );
+    } catch {
+      // 所有候选的稀疏克隆都失败：落回整仓浅克隆（代理缓存已在各候选失败时失效）
     }
   }
 
-  let lastError: unknown;
-  for (const candidate of candidates) {
-    try {
-      return await doClone(candidate, ref);
-    } catch (error) {
-      if (error instanceof GitCloneError && error.isAuthError) throw error;
-      lastError = error;
-    }
-  }
-  throw lastError ?? new GitCloneError(`克隆失败：${url}`, url);
+  return await tryCloneCandidates(
+    candidates,
+    (candidate) => doClone(candidate.url, ref),
+    onProxyFailure
+  );
 }
 
 /**

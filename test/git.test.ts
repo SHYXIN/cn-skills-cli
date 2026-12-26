@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { applyProxy, sparseCloneArgs, GitCloneError } from '../src/git.ts';
+import { applyProxy, sparseCloneArgs, GitCloneError, tryCloneCandidates } from '../src/git.ts';
 
 describe('applyProxy', () => {
   it('前缀式代理：整 URL 前置', () => {
@@ -41,5 +41,51 @@ describe('GitCloneError', () => {
     expect(err.isTimeout).toBe(true);
     expect(err.isAuthError).toBe(false);
     expect(err instanceof Error).toBe(true);
+  });
+});
+
+describe('tryCloneCandidates', () => {
+  it('代理返回认证错误时继续回退后续代理与直连，并清理失败代理缓存', async () => {
+    const tried: string[] = [];
+    const invalidated: string[] = [];
+    const result = await tryCloneCandidates(
+      [
+        { url: 'https://ghfast.top/https://github.com/o/r', proxy: 'https://ghfast.top' },
+        { url: 'https://gh-proxy.org/https://github.com/o/r', proxy: 'https://gh-proxy.org' },
+        { url: 'https://github.com/o/r' },
+      ],
+      async (candidate) => {
+        tried.push(candidate.url);
+        if (candidate.proxy) {
+          throw new GitCloneError(`认证失败：${candidate.url}`, candidate.url, false, true);
+        }
+        return `ok:${candidate.url}`;
+      },
+      (proxy) => {
+        invalidated.push(proxy);
+      }
+    );
+    expect(result).toBe('ok:https://github.com/o/r');
+    expect(tried).toEqual([
+      'https://ghfast.top/https://github.com/o/r',
+      'https://gh-proxy.org/https://github.com/o/r',
+      'https://github.com/o/r',
+    ]);
+    expect(invalidated).toEqual(['https://ghfast.top', 'https://gh-proxy.org']);
+  });
+
+  it('直连也认证失败时上抛该错误（私有仓库语义）', async () => {
+    await expect(
+      tryCloneCandidates(
+        [
+          { url: 'https://ghfast.top/https://github.com/o/r', proxy: 'https://ghfast.top' },
+          { url: 'https://github.com/o/r' },
+        ],
+        async (candidate) => {
+          if (candidate.proxy) throw new GitCloneError('代理失败', candidate.url);
+          throw new GitCloneError(`认证失败：${candidate.url}`, candidate.url, false, true);
+        }
+      )
+    ).rejects.toMatchObject({ isAuthError: true });
   });
 });
