@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { applyProxy, sparseCloneArgs, GitCloneError, tryCloneCandidates } from '../src/git.ts';
+import {
+  applyProxy,
+  normalizeGitlabCloneUrl,
+  sparseCloneArgs,
+  GitCloneError,
+  tryCloneCandidates,
+} from '../src/git.ts';
 
 describe('applyProxy', () => {
   it('前缀式代理：整 URL 前置', () => {
@@ -12,6 +18,29 @@ describe('applyProxy', () => {
     expect(applyProxy('https://github.com/o/r', 'https://gitclone.com')).toBe(
       'https://gitclone.com/github.com/o/r'
     );
+  });
+});
+
+describe('normalizeGitlabCloneUrl', () => {
+  it('为已知 GitLab 实例补上 .git 后缀', () => {
+    expect(normalizeGitlabCloneUrl('https://gitlab.deepexi.com/deepsense/skills')).toBe(
+      'https://gitlab.deepexi.com/deepsense/skills.git'
+    );
+  });
+
+  it('已是 .git 后缀时不重复追加', () => {
+    expect(normalizeGitlabCloneUrl('https://gitlab.deepexi.com/deepsense/skills.git')).toBe(
+      'https://gitlab.deepexi.com/deepsense/skills.git'
+    );
+  });
+
+  it('不影响 GitHub / Gitee 等非 GitLab URL', () => {
+    expect(normalizeGitlabCloneUrl('https://github.com/owner/repo')).toBe('https://github.com/owner/repo');
+    expect(normalizeGitlabCloneUrl('https://gitee.com/owner/repo')).toBe('https://gitee.com/owner/repo');
+  });
+
+  it('非法 URL 原样返回', () => {
+    expect(normalizeGitlabCloneUrl('not a url')).toBe('not a url');
   });
 });
 

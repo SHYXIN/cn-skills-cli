@@ -4,6 +4,7 @@ import { tmpdir, homedir } from 'os';
 import { spawn } from 'child_process';
 import { CLONE_TIMEOUT_MS, SPARSE_ATTEMPT_TIMEOUT_MS, CONFIG_DIR } from './constants.ts';
 import { skillDirsFromPaths } from './sparse.ts';
+import { isKnownGitlabHost } from './source-parser.ts';
 
 export class GitCloneError extends Error {
   readonly url: string;
@@ -82,6 +83,25 @@ export function applyProxy(originalUrl: string, proxy: string): string {
     return originalUrl.replace('https://github.com', `${proxy}/github.com`);
   }
   return `${proxy}/${originalUrl}`;
+}
+
+/**
+ * 部分自建 GitLab 的 smart HTTP 端点只接受以 `.git` 结尾的仓库路径
+ * （不带后缀会返回 422）。GitHub / Gitee 无需后缀，这里只对已知 GitLab
+ * 实例补齐；URL 已是 `.git` 或不是 HTTP(S) URL 时原样返回。
+ */
+export function normalizeGitlabCloneUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return url;
+    if (!isKnownGitlabHost(parsed.hostname)) return url;
+    if (parsed.pathname.replace(/\/+$/, '').endsWith('.git')) return url;
+    parsed.pathname = `${parsed.pathname.replace(/\/+$/, '')}.git`;
+    return parsed.toString();
+  } catch {
+    // SSH shorthand / 本地路径等非 URL 输入：交给上层原样处理
+    return url;
+  }
 }
 
 const GIT_ENV = {
@@ -372,15 +392,16 @@ async function doSparseClone(
  */
 export async function cloneRepo(url: string, options: CloneOptions = {}): Promise<string> {
   const { ref, proxyEnabled = false, proxyList = [], sparse } = options;
-  const isGithub = url.includes('github.com');
+  const cloneUrl = normalizeGitlabCloneUrl(url);
+  const isGithub = cloneUrl.includes('github.com');
 
   const candidates: CloneCandidate[] = [];
   if (isGithub && proxyEnabled) {
     const proxies = proxyList.length > 0 ? proxyList : DEFAULT_GITHUB_PROXIES;
-    const ordered = await orderProxiesByProbe(url, proxies);
-    for (const proxy of ordered) candidates.push({ url: applyProxy(url, proxy), proxy });
+    const ordered = await orderProxiesByProbe(cloneUrl, proxies);
+    for (const proxy of ordered) candidates.push({ url: applyProxy(cloneUrl, proxy), proxy });
   }
-  candidates.push({ url }); // 直连兜底
+  candidates.push({ url: cloneUrl }); // 直连兜底
 
   const onProxyFailure = (proxy: string) => invalidateMirrorCache(proxy);
 

@@ -28,7 +28,7 @@ export function registerGitlabHosts(hosts: string[]): void {
   }
 }
 
-function isKnownGitlabHost(host: string): boolean {
+export function isKnownGitlabHost(host: string): boolean {
   return KNOWN_GITLAB_HOSTS.has(host.toLowerCase());
 }
 
